@@ -1,0 +1,46 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mastering Studio</title><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#14202b">
+<style>
+body{margin:0;background:#14202b;color:#e8eef2;font:16px/1.5 "Avenir Next",system-ui,sans-serif;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+main{max-width:640px;margin:auto;padding:16px 0}h1{font-weight:600;margin:0 0 12px}
+canvas{width:100%;height:220px;background:#0e1821;border-radius:6px}
+button,select,input,a.b{font:inherit;padding:10px;margin:4px 4px 4px 0;border-radius:6px;border:1px solid #4a6072;background:#1d2e3d;color:inherit}
+button.go{background:#ffb347;color:#14202b;border:0;font-weight:600}audio{width:100%}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #2c4050;text-align:right}td:first-child{text-align:left}
+</style></head><body><main>
+<h1>Mastering Studio</h1>
+<canvas id="c" width="640" height="220" aria-label="Spektrum: mavi önce, turuncu sonra"></canvas>
+<p><input type="file" id="f" accept=".mp3,.wav,audio/*"><br>
+<label>Hedef <select id="t"><option value="-14">-14 LUFS (yayın)</option><option value="-11">-11 LUFS (yüksek)</option><option value="-9">-9 LUFS (çok yüksek)</option></select></label>
+<button class="go" id="go">Analiz et ve masterla</button></p>
+<p id="s" role="status"></p><div id="out"></div><div id="hist"></div>
+</main><script src="offline.js"></script><script>
+const $=i=>document.getElementById(i);let urls={},gains={};
+function draw(a,b){const g=$('c').getContext('2d');g.clearRect(0,0,640,220);const top=Math.max(...a,...b);
+[[a,'#6fb7e0'],[b,'#ffb347']].forEach(([s,c])=>{g.strokeStyle=c;g.lineWidth=2;g.beginPath();s.forEach((v,i)=>g.lineTo(i*640/(s.length-1),10+Math.min(70,top-v)*2.7));g.stroke()});
+g.fillStyle='#8fa5b5';g.fillText('25 Hz',4,214);g.fillText('700 Hz',300,214);g.fillText('20 kHz',600,214)}
+function show(r){const A=r.before,B=r.after;draw(A.spectrum,B.spectrum);
+const rows=[['LUFS','lufs'],['True Peak (dBTP)','true_peak'],['Crest (dB)','crest'],['Dinamik aralık, tahmini','loudness_range_est'],['Clipping','clipped_runs'],['Stereo korelasyon','correlation'],['Bas korelasyonu','bass_correlation'],['Genişlik','width'],['Bas maskeleme','masking_bass'],['Netlik maskeleme','masking_presence']];
+const list=x=>'<ul>'+x.map(i=>'<li>'+i+'</li>').join('')+'</ul>';
+$('out').innerHTML=`<audio id="p" controls></audio><button id="ab">Dinleniyor: Önce</button>
+<table><tr><th></th><th>Önce</th><th>Sonra</th></tr>${rows.filter(k=>k[1] in A).map(([n,k])=>`<tr><td>${n}</td><td>${A[k]}</td><td>${B[k]}</td></tr>`).join('')}</table>
+<h3>Tespit edilen sorunlar</h3>${list(A.issues.length?A.issues:['Belirgin sorun yok'])}<h3>Uygulanan işlemler</h3>${list(r.steps)}<div id="dl"></div>`;
+const link=(h,n,t)=>{const a=document.createElement('a');a.className='b';a.href=h;a.download=n;a.textContent=t;$('dl').append(a)};
+if(urls.wav){link(urls.wav,'master.wav','WAV indir');if(urls.mp3)link(urls.mp3,'master.mp3','MP3 indir')}
+link(URL.createObjectURL(new Blob([JSON.stringify(r,null,2)])),'rapor.json','Raporu indir');
+const p=$('p');let after=false;const q=Math.min(A.lufs,B.lufs);
+p.src=urls.before||urls.wav;p.volume=Math.min(1,10**((q-A.lufs)/20));
+if(!urls.before)$('ab').hidden=true;
+$('ab').onclick=()=>{after=!after;const t=p.currentTime,play=!p.paused;p.src=after?urls.wav:urls.before;p.volume=Math.min(1,10**((q-(after?B:A).lufs)/20));p.onloadedmetadata=()=>{p.currentTime=t;if(play)p.play()};$('ab').textContent='Dinleniyor: '+(after?'Sonra':'Önce')}}
+$('go').onclick=async()=>{const f=$('f').files[0];if(!f)return $('s').textContent='Önce bir MP3 veya WAV seç.';
+$('go').disabled=true;$('s').textContent='İşleniyor, uzun şarkılarda birkaç dakika sürebilir…';
+try{let r,res;const fd=new FormData();fd.append('file',f);fd.append('target',$('t').value);
+try{res=await fetch('/api/master',{method:'POST',body:fd})}catch(e){}
+if(res&&res.ok){r=await res.json();urls={before:URL.createObjectURL(f),wav:`/files/${r.id}/master.wav`,mp3:`/files/${r.id}/master.mp3`};$('s').textContent='Tam motorla (Python) tamamlandı.'}
+else if(res&&res.status===400){throw Error((await res.json()).detail)}
+else{r=await offlineMaster(f,+$('t').value);urls={before:URL.createObjectURL(f),wav:r.url};delete r.url;$('s').textContent='Cihazdaki temel motorla tamamlandı.'}
+show(r)}catch(e){$('s').textContent='İşlenemedi: '+e.message}$('go').disabled=false};
+fetch('/api/history').then(r=>r.json()).then(h=>h.forEach(r=>{const b=document.createElement('button');b.textContent=r.name;b.onclick=()=>{urls={wav:`/files/${r.id}/master.wav`,mp3:`/files/${r.id}/master.mp3`};show(r)};$('hist').append(b)})).catch(()=>{});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
